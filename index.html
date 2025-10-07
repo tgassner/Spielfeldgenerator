@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <title>Spielfeldgenerator</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+        body {
+            font-family: sans-serif;
+            padding: 20px;
+            max-width: 900px;
+            margin: auto;
+        }
+        #preview {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            border: 2px dashed #ccc;
+            padding: 10px;
+            border-radius: 10px;
+            min-height: 120px;
+        }
+        .preview-item {
+            position: relative;
+            cursor: grab;
+            border: 2px solid transparent;
+            border-radius: 8px;
+            transition: transform 0.2s;
+            background: #f9f9f9;
+            padding: 6px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+        }
+        .preview-item img {
+            max-width: 150px;
+            max-height: 150px;
+            border-radius: 6px;
+            display: block;
+            transform-origin: center center;
+            transition: transform 0.2s;
+        }
+        .controls {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 4px;
+        }
+        .controls button {
+            font-size: 12px;
+            padding: 4px 6px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        .rotate-btn { background: #ff9800; color: white; }
+        .delete-btn { background: #e53935; color: white; }
+        #generateBoard {
+            margin-top: 15px;
+            padding: 8px 14px;
+            border-radius: 6px;
+            border: none;
+            background: #1976d2;
+            color: white;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+<h1>🎲 Spielfeldgenerator</h1>
+<p>Lade deine Bilder hoch, sortiere und drehe sie – danach wird ein Spielfeld im Querformat erstellt.</p>
+
+<input type="file" id="imageUpload" accept="image/png, image/jpeg" multiple>
+<div id="preview"></div>
+<button id="generateBoard">🎨 Spielfeld-PDF erstellen</button>
+
+<script>
+    const uploadInput = document.getElementById('imageUpload');
+    const preview = document.getElementById('preview');
+    const generateBtn = document.getElementById('generateBoard');
+
+    let uploadedImages = []; // { src, rotation }
+
+    uploadInput.addEventListener('change', (event) => {
+        const files = Array.from(event.target.files);
+        files.forEach((file) => {
+            if (!file.type.startsWith('image/')) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const imgData = { src: e.target.result, rotation: 0 };
+                uploadedImages.push(imgData);
+                const item = createPreviewItem(imgData);
+                preview.appendChild(item);
+            };
+            reader.readAsDataURL(file);
+        });
+    });
+
+    function createPreviewItem(imgData) {
+        const div = document.createElement('div');
+        div.classList.add('preview-item');
+        div.draggable = true;
+
+        const img = document.createElement('img');
+        img.src = imgData.src;
+        img.style.transform = `rotate(${imgData.rotation}deg)`;
+        div.appendChild(img);
+
+        const controls = document.createElement('div');
+        controls.classList.add('controls');
+
+        const rotateBtn = document.createElement('button');
+        rotateBtn.classList.add('rotate-btn');
+        rotateBtn.textContent = '⟳ Drehen';
+        rotateBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            imgData.rotation = (imgData.rotation + 90) % 360;
+            img.style.transform = `rotate(${imgData.rotation}deg)`;
+        });
+
+        const deleteBtn = document.createElement('button');
+        deleteBtn.classList.add('delete-btn');
+        deleteBtn.textContent = '✖ Löschen';
+        deleteBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const index = Array.from(preview.children).indexOf(div);
+            uploadedImages.splice(index, 1);
+            div.remove();
+        });
+
+        controls.appendChild(rotateBtn);
+        controls.appendChild(deleteBtn);
+        div.appendChild(controls);
+        return div;
+    }
+
+    // Spielfeld erzeugen
+    generateBtn.addEventListener('click', async () => {
+        if (uploadedImages.length === 0) {
+            alert("Bitte zuerst Bilder hochladen!");
+            return;
+        }
+
+        const { jsPDF } = window.jspdf;
+        const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+
+        const pageWidth = pdf.internal.pageSize.getWidth();
+        const pageHeight = pdf.internal.pageSize.getHeight();
+
+        const cols = 8;
+        const rows = 6;
+        const margin = 10;
+        const cellW = (pageWidth - 2 * margin) / cols;
+        const cellH = (pageHeight - 2 * margin) / rows;
+
+        // 2D-Spielfeld mit zufälligen Bildern füllen
+        const totalCells = cols * rows;
+        let cells = [];
+        for (let i = 0; i < totalCells; i++) {
+            const img = uploadedImages[Math.floor(Math.random() * uploadedImages.length)];
+            cells.push(img);
+        }
+
+        // PDF zeichnen
+        let cellIndex = 0;
+        for (let row = 0; row < rows; row++) {
+            for (let col = 0; col < cols; col++) {
+                const x = margin + col * cellW;
+                const y = margin + (rows - 1 - row) * cellH;
+
+                // Rahmen
+                pdf.setDrawColor(100);
+                pdf.rect(x, y, cellW, cellH);
+
+                // Start/Ziel
+                if (row === 0 && col === 0) {
+                    pdf.setFontSize(14);
+                    pdf.text("START", x + cellW/2, y + cellH/2, { align: "center", baseline: "middle" });
+                    continue;
+                }
+                if (row === rows-1 && col === cols-1) {
+                    pdf.setFontSize(14);
+                    pdf.text("ZIEL", x + cellW/2, y + cellH/2, { align: "center", baseline: "middle" });
+                    continue;
+                }
+
+                // Bild
+                const { src, rotation } = cells[cellIndex++];
+                const img = new Image();
+                img.src = src;
+                await new Promise(r => img.onload = r);
+
+                // Bild in Canvas drehen falls nötig
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                if (rotation % 180 === 0) {
+                    canvas.width = img.width;
+                    canvas.height = img.height;
+                } else {
+                    canvas.width = img.height;
+                    canvas.height = img.width;
+                }
+                ctx.translate(canvas.width / 2, canvas.height / 2);
+                ctx.rotate(rotation * Math.PI / 180);
+                ctx.drawImage(img, -img.width / 2, -img.height / 2);
+
+                const ratio = Math.min(cellW / canvas.width, cellH / canvas.height);
+                const w = canvas.width * ratio;
+                const h = canvas.height * ratio;
+                const offsetX = x + (cellW - w) / 2;
+                const offsetY = y + (cellH - h) / 2;
+
+                pdf.addImage(canvas.toDataURL("image/jpeg", 0.9), "JPEG", offsetX, offsetY, w, h);
+            }
+        }
+
+        pdf.save("wuerfelspiel.pdf");
+    });
+</script>
+</body>
+</html>
